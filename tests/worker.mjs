@@ -35,17 +35,25 @@ const methods=[]
 const worker=new Miniflare(convertV4MiniflareOptions({
   modules:true,script:bundle.outputFiles[0].text,compatibilityDate:'2026-06-01',
   compatibilityFlags:['nodejs_compat','global_fetch_strictly_public'],
-  outboundService:async req=>{
-    assert.ok(req.url.startsWith('https://dav.jianguoyun.com/dav/.agent/'))
-    methods.push(req.method)
-    if(req.method==='PROPFIND')return new Response('<multistatus><response><href>/dav/.agent/</href></response></multistatus>',{status:207})
-    if(req.method==='HEAD')return new Response(null,{status:404})
-    return new Response('ok',{status:req.method==='GET'?200:201})
-  }
+  outboundService:(()=>{
+    let fileExists=false
+    return async req=>{
+      assert.ok(req.url.startsWith('https://dav.jianguoyun.com/dav/.agent/'))
+      methods.push(req.method)
+      if(req.method==='PROPFIND'){
+        if(fileExists && req.url==='https://dav.jianguoyun.com/dav/.agent/folder/'){
+          return new Response('<multistatus><response><href>/dav/.agent/folder/</href></response><response><href>/dav/.agent/folder/test</href><propstat><prop><resourcetype/></prop><status>HTTP/1.1 200 OK</status></propstat></response></multistatus>',{status:207})
+        }
+        return new Response('<multistatus><response><href>/dav/.agent/</href></response></multistatus>',{status:207})
+      }
+      if(req.method==='PUT')fileExists=true
+      return new Response('ok',{status:req.method==='GET'?200:201})
+    }
+  })(),
 }))
 try {
  const res=await worker.dispatchFetch(ORIGIN)
  assert.equal(await res.text(),'ok')
- assert.deepEqual(methods,['PROPFIND','MKCOL','PROPFIND','PUT','GET','PROPFIND','MOVE'])
+ assert.deepEqual(methods,['PROPFIND','MKCOL','PROPFIND','PUT','GET','GET','PROPFIND','PROPFIND','MOVE'])
  console.log('Worker DAV methods passed')
 } finally {await worker.dispose()}

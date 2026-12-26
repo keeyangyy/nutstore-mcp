@@ -10,9 +10,9 @@
 |---|---|
 |list_files(path="/")|列举直接子项。达到 750 条时标记 possiblyTruncated，暂不自动翻页|
 |read_file(path)|返回 {file_text, etag}，UTF-8 正文最多 1 MiB。正文键用 file_text，避开客户端保留的 content 字段|
-|write_file(path,content,etag?)|省略 etag 只允许新建。更新须原样传回含引号的强 ETag，遇到 ETAG_CONFLICT / CONFLICT 重新读取并核对差异。成功返回 saved:true 与 etag；坚果云 PUT 不返回 ETag 时为 null，需 read_file 获取最新值|
+|write_file(path,content,etag?)|省略 etag 只允许新建。更新须原样传回含引号的强 ETag，遇到 ETAG_CONFLICT / CONFLICT 重新读取并核对差异。成功返回 saved:true 与 etag；坚果云 PUT 不返回 ETag 时自动回读一次获取最新值|
 |create_folder(path)|在已有父目录下创建一级目录（已存在时坚果云按成功返回）|
-|move_file(path,to)|移动或重命名文件或目录；目标已存在（文件或目录）时返回 CONFLICT，不合并、不覆盖|
+|move_file(path,to)|移动或重命名文件或目录；源不存在返回 NOT_FOUND，目标已存在（文件或目录）返回 CONFLICT，不合并、不覆盖|
 
 ## 安全边界
 

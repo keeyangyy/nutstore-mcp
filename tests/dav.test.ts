@@ -46,8 +46,9 @@ test('SDK exercises all tools and enforces the DAV boundary',async()=>{
           ['/dav/.agent/','/dav/.agent/'+file,'/dav/other/x','/dav/.agent/.env','/dav/.agent/a%2Fb'].map(h=>
           '<D:response><D:href>'+h+'</D:href><D:propstat><D:prop><D:resourcetype/></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>').join('')+'</D:multistatus>',{status:207})
       case 'GET':
-        assert.equal(url,root+file)
-        return new Response('中文\r\n',{headers:{etag:'v1'}})
+        if(url===root+file)return new Response('中文\r\n',{headers:{etag:'v1'}})
+        assert.equal(url,root+'new')
+        return new Response('new',{headers:{etag:'n1'}})
       case 'HEAD':
         return new Response(null,{status:404})
       case 'PUT':
@@ -82,7 +83,7 @@ test('SDK exercises all tools and enforces the DAV boundary',async()=>{
     await invoke('write_file',{path:'new',content:'new'})
     await invoke('create_folder',{path:'folder'})
     await invoke('move_file',{path,to:'b'})
-    assert.deepEqual(calls,['PROPFIND','GET','PUT','PROPFIND','PUT','MKCOL','PROPFIND','MOVE'])
+    assert.deepEqual(calls,['PROPFIND','GET','PUT','GET','PROPFIND','PUT','GET','MKCOL','PROPFIND','PROPFIND','MOVE'])
   } finally {await client.close();await server.close()}
 })
 
@@ -142,9 +143,10 @@ test('WebDAV statuses map to distinct tool errors',async()=>{
     ['move',404,'NOT_FOUND'],['move',409,'CONFLICT'],['move',412,'CONFLICT'],
   ]
   const empty = '<D:multistatus xmlns:D="DAV:"><D:response><D:href>/dav/.agent/</D:href></D:response></D:multistatus>'
+  const withSource = '<D:multistatus xmlns:D="DAV:"><D:response><D:href>/dav/.agent/a</D:href><D:propstat><D:prop><D:resourcetype/></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>'
   for(const [op,status,expected] of cases){
     const f=dav('u','p',async(url,o)=>{
-      if(o.method==='PROPFIND' && op!=='list')return new Response(empty,{status:207})
+      if(o.method==='PROPFIND' && op!=='list')return new Response(op==='move'?withSource:empty,{status:207})
       return new Response(null,{status})
     })
     const call=op==='read'?f.read('a'):op==='list'?f.list('a'):op==='write'?f.write('a','x'):op==='mkdir'?f.mkdir('a'):f.move('a','b')
@@ -156,8 +158,9 @@ test('move refuses existing file and folder targets before MOVE',async()=>{
   for(const href of ['/dav/.agent/target/','/dav/.agent/target']){
     let moved=false
     const type=href.endsWith('/')?'<D:resourcetype><D:collection/></D:resourcetype>':'<D:resourcetype/>'
+    const xml='<D:multistatus xmlns:D="DAV:"><D:response><D:href>/dav/.agent/source</D:href><D:propstat><D:prop><D:resourcetype/></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response><D:response><D:href>'+href+'</D:href><D:propstat><D:prop>'+type+'</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>'
     const f=dav('u','p',async(url,o)=>{
-      if(o.method==='PROPFIND')return new Response('<D:multistatus xmlns:D="DAV:"><D:response><D:href>'+href+'</D:href><D:propstat><D:prop>'+type+'</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>',{status:207})
+      if(o.method==='PROPFIND')return new Response(xml,{status:207})
       if(o.method==='MOVE'){moved=true;return new Response(null,{status:201})}
       throw Error('unexpected '+o.method)
     })
@@ -168,12 +171,27 @@ test('move refuses existing file and folder targets before MOVE',async()=>{
 
 test('move reports PARENT_NOT_FOUND when the destination parent is missing',async()=>{
   let moved=false
+  const sourceXml='<D:multistatus xmlns:D="DAV:"><D:response><D:href>/dav/.agent/source</D:href><D:propstat><D:prop><D:resourcetype/></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>'
   const f=dav('u','p',async(url,o)=>{
-    if(o.method==='PROPFIND')return new Response(null,{status:404})
+    if(o.method==='PROPFIND'){
+      if(url.endsWith('/no_such_parent/'))return new Response(null,{status:404})
+      return new Response(sourceXml,{status:207})
+    }
     if(o.method==='MOVE'){moved=true;return new Response(null,{status:201})}
     throw Error('unexpected '+o.method)
   })
   await assert.rejects(f.move('source','no_such_parent/target'),{message:'PARENT_NOT_FOUND'})
+  assert.equal(moved,false)
+})
+
+test('move rejects a missing source before MOVE',async()=>{
+  let moved=false
+  const f=dav('u','p',async(url,o)=>{
+    if(o.method==='PROPFIND')return new Response('<D:multistatus xmlns:D="DAV:"><D:response><D:href>/dav/.agent/</D:href></D:response></D:multistatus>',{status:207})
+    if(o.method==='MOVE'){moved=true;return new Response(null,{status:201})}
+    throw Error('unexpected '+o.method)
+  })
+  await assert.rejects(f.move('missing','target'),{message:'NOT_FOUND'})
   assert.equal(moved,false)
 })
 
@@ -191,11 +209,15 @@ test('list flags possiblyTruncated at 750 response rows',async()=>{
   }
 })
 
-test('write returns null etag when upstream PUT omits ETag',async()=>{
+test('write reads the ETag via GET when upstream PUT omits it',async()=>{
+  const calls=[]
   const f=dav('u','p',async(url,o)=>{
+    calls.push(o.method)
     if(o.method==='PROPFIND')return new Response('<D:multistatus xmlns:D="DAV:"><D:response><D:href>/dav/.agent/</D:href></D:response></D:multistatus>',{status:207})
     if(o.method==='PUT')return new Response(null,{status:201})
+    if(o.method==='GET')return new Response('text',{status:200,headers:{etag:'read-back'}})
     throw Error('unexpected '+o.method)
   })
-  assert.deepEqual(await f.write('new','text'),{saved:true,etag:null})
+  assert.deepEqual(await f.write('new','text'),{saved:true,etag:'"read-back"'})
+  assert.deepEqual(calls,['PROPFIND','PUT','GET'])
 })

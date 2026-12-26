@@ -106,16 +106,16 @@ export function dav(user:string, password:string, send:typeof fetch = fetch) {
     return {file_text:content,etag:strongEtag(r.headers.get('etag'))}
   }
   // List the parent folder to detect both files and folders before creating or moving.
-  async function exists(path:string) {
+  async function probe(path:string):Promise<'exists'|'missing'|'parent-missing'> {
     const normalized = path.replace(/^\/+/, '').replace(/\/+$/, '')
     const slash = normalized.lastIndexOf('/')
     const parent = slash >= 0 ? normalized.slice(0, slash) : '/'
     const name = slash >= 0 ? normalized.slice(slash + 1) : normalized
     try {
       const {entries} = await list(parent)
-      return entries.some((entry:{name:string}) => entry.name === name)
+      return entries.some((entry:{name:string}) => entry.name === name) ? 'exists' : 'missing'
     } catch (e) {
-      if (e instanceof FileError && e.message === 'NOT_FOUND') throw new FileError('PARENT_NOT_FOUND')
+      if (e instanceof FileError && e.message === 'NOT_FOUND') return 'parent-missing'
       throw e
     }
   }
@@ -123,7 +123,11 @@ export function dav(user:string, password:string, send:typeof fetch = fetch) {
     if (etag !== undefined && !/^"[^"\x00-\x20\x7f]+"$/.test(etag)) throw new FileError('INVALID_ETAG')
     if (new TextEncoder().encode(content).length > limit) throw new FileError('TOO_LARGE')
     const url = address(path)
-    if (etag === undefined && await exists(path)) throw new FileError('CONFLICT')
+    if (etag === undefined) {
+      const state = await probe(path)
+      if (state === 'exists') throw new FileError('CONFLICT')
+      if (state === 'parent-missing') throw new FileError('PARENT_NOT_FOUND')
+    }
     const headers = {'Content-Type':'text/plain;charset=utf-8',
       ...(etag === undefined ? {'If-None-Match':'*'} : {'If-Match':etag})}
     const put = (extra: Record<string,string> = {}) => send(url,{method:'PUT',
@@ -139,7 +143,17 @@ export function dav(user:string, password:string, send:typeof fetch = fetch) {
       await r.body?.cancel()
       throw new FileError(statusError(r.status, 'write'))
     }
-    return {saved:true,etag:strongEtag(r.headers.get('etag'))}
+    let savedEtag = strongEtag(r.headers.get('etag'))
+    if (!savedEtag) {
+      // Nutstore PUT responses omit ETag; read it back once so callers get the current validator.
+      try {
+        const g = await send(url,{method:'GET',headers:{authorization},redirect:'manual',cache:'no-store',
+          signal:AbortSignal.timeout(15000)})
+        if (g.status === 200) savedEtag = strongEtag(g.headers.get('etag'))
+        await g.body?.cancel()
+      } catch { /* The write succeeded; return null if the ETag cannot be read back. */ }
+    }
+    return {saved:true,etag:savedEtag}
   }
   async function mkdir(path:string) {
     const url = address(path,true)
@@ -149,9 +163,12 @@ export function dav(user:string, password:string, send:typeof fetch = fetch) {
   }
   async function move(path:string,to:string) {
     const source = address(path), destination = address(to)
+    if (await probe(path) !== 'exists') throw new FileError('NOT_FOUND')
     // Nutstore merges a source folder into an existing destination folder on MOVE,
     // so reject any existing target (file or folder) before sending the request.
-    if (await exists(to)) throw new FileError('CONFLICT')
+    const target = await probe(to)
+    if (target === 'exists') throw new FileError('CONFLICT')
+    if (target === 'parent-missing') throw new FileError('PARENT_NOT_FOUND')
     await request('MOVE',source,{Destination:destination,Overwrite:'F'},[201],undefined,'move')
     return {moved:true}
   }
