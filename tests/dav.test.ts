@@ -77,6 +77,7 @@ test('SDK exercises all tools and enforces the DAV boundary',async()=>{
     const doc=await invoke('read_file',{path})
     assert.equal(doc.file_text,'中文\r\n')
     assert.equal(doc.etag,'"v1"')
+    assert.deepEqual(Object.keys(doc).sort(),['etag','file_text'])
     await invoke('write_file',{path,content:'edit',etag:doc.etag})
     await invoke('write_file',{path:'new',content:'new'})
     await invoke('create_folder',{path:'folder'})
@@ -174,4 +175,27 @@ test('move reports PARENT_NOT_FOUND when the destination parent is missing',asyn
   })
   await assert.rejects(f.move('source','no_such_parent/target'),{message:'PARENT_NOT_FOUND'})
   assert.equal(moved,false)
+})
+
+test('list flags possiblyTruncated at 750 response rows',async()=>{
+  const xml=(children:number)=>{
+    const rows=['<D:response><D:href>/dav/.agent/</D:href></D:response>']
+    for(let i=0;i<children;i++)rows.push('<D:response><D:href>/dav/.agent/f'+i+'</D:href><D:propstat><D:prop><D:resourcetype/></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>')
+    return '<D:multistatus xmlns:D="DAV:">'+rows.join('')+'</D:multistatus>'
+  }
+  for(const [children,expected] of [[748,false],[749,true]] as [number,boolean][]){
+    const f=dav('u','p',async()=>new Response(xml(children),{status:207}))
+    const result=await f.list('/')
+    assert.equal(result.entries.length,children)
+    assert.equal(result.possiblyTruncated,expected)
+  }
+})
+
+test('write returns null etag when upstream PUT omits ETag',async()=>{
+  const f=dav('u','p',async(url,o)=>{
+    if(o.method==='PROPFIND')return new Response('<D:multistatus xmlns:D="DAV:"><D:response><D:href>/dav/.agent/</D:href></D:response></D:multistatus>',{status:207})
+    if(o.method==='PUT')return new Response(null,{status:201})
+    throw Error('unexpected '+o.method)
+  })
+  assert.deepEqual(await f.write('new','text'),{saved:true,etag:null})
 })

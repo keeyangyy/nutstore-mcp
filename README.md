@@ -10,7 +10,7 @@
 |---|---|
 |list_files(path="/")|列举直接子项。达到 750 条时标记 possiblyTruncated，暂不自动翻页|
 |read_file(path)|返回 {file_text, etag}，UTF-8 正文最多 1 MiB。正文键用 file_text，避开客户端保留的 content 字段|
-|write_file(path,content,etag?)|省略 etag 只允许新建。更新须原样传回含引号的强 ETag，遇到 ETAG_CONFLICT / CONFLICT 重新读取并核对差异|
+|write_file(path,content,etag?)|省略 etag 只允许新建。更新须原样传回含引号的强 ETag，遇到 ETAG_CONFLICT / CONFLICT 重新读取并核对差异。成功返回 saved:true 与 etag；坚果云 PUT 不返回 ETag 时为 null，需 read_file 获取最新值|
 |create_folder(path)|在已有父目录下创建一级目录（已存在时坚果云按成功返回）|
 |move_file(path,to)|移动或重命名文件或目录；目标已存在（文件或目录）时返回 CONFLICT，不合并、不覆盖|
 
@@ -25,6 +25,8 @@
 ## 错误返回
 
 工具失败时返回 isError 和文本错误码。路径校验失败为 INVALID_OR_PRIVATE_PATH 或 INVALID_PATH；文件超过 1 MiB 为 TOO_LARGE，非文本为 NOT_TEXT，列表非法为 INVALID_LIST，ETag 格式非法为 INVALID_ETAG。上游状态映射：404 为 NOT_FOUND；write 与 create_folder 的 409、move 目标父目录不存在为 PARENT_NOT_FOUND；新建目标或移动目标已存在（文件或目录）、move 的 409、非 write 的 412 为 CONFLICT；write 的 412 为 ETAG_CONFLICT；401、403、423、429 分别为 AUTH_FAILED、PERMISSION_DENIED、LOCKED、RATE_LIMITED；3xx 为 UPSTREAM_REDIRECT_BLOCKED（禁止跟随重定向）；5xx 为 UPSTREAM_ERROR。
+
+ChatGPT 网页端会把任意 MCP 工具的 isError 结果外层统一显示为 INVALID_ARGUMENT（Error code: INVALID_ARGUMENT; ... Error calling MCP tool: [TextContent(text='...')]），具体错误码以 TextContent 内的文本为准；不要改用 isError:false 规避。
 
 ## 验证与部署
 
