@@ -31,6 +31,26 @@ ChatGPT 网页端会把任意 MCP 工具的 isError 结果外层统一显示为 
 ## 验证与部署
 
 1. Node.js 24 下运行 npm ci、npm test、npm run check、npm run integration。最后一项执行 Wrangler 试打包和本地 Worker 测试，WebDAV 使用模拟上游。
-2. 创建独立 Cloudflare KV 和 GitHub OAuth App。复制 wrangler.jsonc 为 wrangler.local.jsonc，填写 KV id、NUTSTORE_ROOT（坚果云根目录，以 / 开头和结尾，如 /notes/；/ 表示整个坚果云，建议按最小权限配置子目录）、ORIGIN（仅 HTTPS 源，无末尾斜杠）、GITHUB_CLIENT_ID 和 ALLOWED_GITHUB_USER_ID（数字字符串）。GitHub 回调为 ORIGIN 加 /callback，无需仓库权限。
-3. 使用 npx wrangler deploy --config wrangler.local.jsonc 部署。凭据缺失时返回 503。分别运行 npx wrangler secret put NAME --config wrangler.local.jsonc，替换 NAME 为 GITHUB_CLIENT_SECRET、NUTSTORE_USER、NUTSTORE_PASSWORD，交互输入 GitHub App 密钥、坚果云账号和专用应用密码。
-4. 验证匿名访问 /mcp 返回 401，再授权并在专用临时目录验证列出、读写、旧版本冲突和移动。通过坚果云客户端清理测试目录。不要复用曾在聊天中发送的测试密码。
+2. 创建独立 Cloudflare KV 和 GitHub OAuth App：
+   - 运行 `npx wrangler kv namespace create nutstore-mcp-oauth`，记下返回的 KV ID。
+   - 在 GitHub OAuth Apps 创建应用：主页填 `ORIGIN`，回调填 `ORIGIN` 加 `/callback`，无需仓库权限；记下 Client ID 与 Client Secret。
+3. 复制 `wrangler.jsonc` 为 `wrangler.local.jsonc`，填写 vars 与 KV 绑定（`kv_namespaces[0].id`，binding 保持 `OAUTH_KV`）：
+
+| 字段 | 填写内容 |
+| --- | --- |
+| `kv_namespaces[0].id` | 第 2 步创建的专用 KV ID |
+| `ORIGIN` | Worker 源地址，仅 HTTPS、无末尾斜杠 |
+| `NUTSTORE_ROOT` | 坚果云访问根目录，以 `/` 开头和结尾，如 `/notes/`；`/` 表示整个坚果云，建议按最小权限配置子目录 |
+| `GITHUB_CLIENT_ID` | 第 2 步创建的 GitHub OAuth App Client ID |
+| `ALLOWED_GITHUB_USER_ID` | 允许登录的 GitHub 数字 ID 字符串，可用 `gh api user --jq .id` 查询 |
+
+4. 部署并写入三个 Secret。配置或密钥缺失、`NUTSTORE_ROOT` 非法时服务返回 503。分别运行以下命令，按提示输入对应值：
+
+```sh
+npx wrangler deploy --config wrangler.local.jsonc
+npx wrangler secret put GITHUB_CLIENT_SECRET --config wrangler.local.jsonc   # GitHub OAuth App Secret
+npx wrangler secret put NUTSTORE_USER --config wrangler.local.jsonc          # 坚果云账号
+npx wrangler secret put NUTSTORE_PASSWORD --config wrangler.local.jsonc      # 坚果云专用应用密码
+```
+
+5. 验证匿名访问 /mcp 返回 401，再授权并在专用临时目录验证列出、读写、旧版本冲突和移动。通过坚果云客户端清理测试目录。不要复用曾在聊天中发送的测试密码。
