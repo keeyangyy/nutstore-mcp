@@ -11,12 +11,12 @@ async function result(operation:()=>Promise<unknown>) {
   }
 }
 
-export function createServer(files:ReturnType<typeof dav>) {
+export function createServer(files:ReturnType<typeof dav>, root = '/') {
   const server = new McpServer({name:'nutstore-mcp',version:'0.1.0'})
-  const path = z.string().min(1).max(2048).describe('Raw path relative to /.agent/, no URL encoding')
+  const path = z.string().min(1).max(2048).describe(`Raw path relative to the configured root ${root}, no URL encoding`)
   const read = {readOnlyHint:true,destructiveHint:false}
   server.registerTool('list_files',{
-    description:'List direct children. / means .agent. Check possiblyTruncated.',
+    description:`List direct children. / means the configured root ${root}. Check possiblyTruncated.`,
     inputSchema:{path:path.default('/')},annotations:read
   },({path})=>result(()=>files.list(path)))
   server.registerTool('read_file',{
@@ -33,12 +33,12 @@ export function createServer(files:ReturnType<typeof dav>) {
     inputSchema:{path},annotations:{readOnlyHint:false,destructiveHint:false}
   },({path})=>result(()=>files.mkdir(path)))
   server.registerTool('move_file',{
-    description:'Move or rename within .agent without overwriting. Can also move folders.',
+    description:`Move or rename within the configured root ${root} without overwriting. Can also move folders.`,
     inputSchema:{path,to:path},annotations:{readOnlyHint:false,destructiveHint:true}
   },({path,to})=>result(()=>files.move(path,to)))
   return server
 }
 
-export function handler(user:string,password:string) {
-  return createMcpHandler(()=>createServer(dav(user,password)),{route:'/mcp'})
+export function handler(user:string,password:string,root:string) {
+  return createMcpHandler(()=>createServer(dav(user,password,root),root),{route:'/mcp'})
 }

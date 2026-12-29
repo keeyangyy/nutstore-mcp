@@ -1,6 +1,6 @@
 import { XMLParser } from 'fast-xml-parser'
 
-const root = 'https://dav.jianguoyun.com/dav/.agent/'
+const DAV_BASE = 'https://dav.jianguoyun.com/dav'
 const limit = 1024 * 1024
 export class FileError extends Error {}
 
@@ -13,7 +13,26 @@ function segment(name: string) {
   return encodeURIComponent(name)
 }
 
-export function address(path: string, folder = false) {
+export function normalizeRoot(value: string) {
+  if (typeof value !== 'string' || !value.startsWith('/') || value.length > 1024)
+    throw new FileError('INVALID_ROOT')
+  if (value === '/') return '/'
+  const parts = value.slice(1).split('/')
+  if (parts[parts.length - 1] === '') parts.pop()
+  if (!parts.length || parts.some(part => {
+    const normalized = part.normalize('NFKC')
+    return !part || normalized === '.' || normalized === '..'
+  })) throw new FileError('INVALID_ROOT')
+  try { parts.forEach(segment) } catch { throw new FileError('INVALID_ROOT') }
+  return '/' + parts.join('/') + '/'
+}
+
+function rootUrl(root: string) {
+  const parts = root === '/' ? [] : root.slice(1, -1).split('/')
+  return DAV_BASE + '/' + parts.map(segment).join('/') + (parts.length ? '/' : '')
+}
+
+function address(root: string, path: string, folder = false) {
   if (folder && path === '/') return root
   const relative = path.replace(/^\//, '')
   const parts = (folder ? relative.replace(/\/$/, '') : relative).split('/')
@@ -82,7 +101,8 @@ function statusError(status: number, operation: Operation) {
   return 'DAV_' + status
 }
 
-export function dav(user:string, password:string, send:typeof fetch = fetch) {
+export function dav(user:string, password:string, root:string, send:typeof fetch = fetch) {
+  const baseRoot = rootUrl(normalizeRoot(root))
   const authorization = 'Basic ' + btoa(user + ':' + password)
   async function request(method:string,url:string,headers:Record<string,string>,ok:number[],text:string|undefined,operation:Operation) {
     const r = await send(url,{method,headers:{authorization,...headers},body:text,
@@ -94,13 +114,13 @@ export function dav(user:string, password:string, send:typeof fetch = fetch) {
     return r
   }
   async function list(path:string) {
-    const url = address(path,true)
+    const url = address(baseRoot, path, true)
     const r = await request('PROPFIND',url,{Depth:'1','Content-Type':'application/xml'},[207],
       '<propfind xmlns="DAV:"><prop><resourcetype/><getcontentlength/><getlastmodified/></prop></propfind>','list')
     return listing(await body(r,4*limit),url)
   }
   async function read(path:string) {
-    const r = await request('GET',address(path),{},[200],undefined,'read')
+    const r = await request('GET',address(baseRoot, path),{},[200],undefined,'read')
     const content = await body(r,limit)
     if (/\x00/.test(content)) throw new FileError('NOT_TEXT')
     return {file_text:content,etag:strongEtag(r.headers.get('etag'))}
@@ -122,7 +142,7 @@ export function dav(user:string, password:string, send:typeof fetch = fetch) {
   async function write(path:string,content:string,etag?:string) {
     if (etag !== undefined && !/^"[^"\x00-\x20\x7f]+"$/.test(etag)) throw new FileError('INVALID_ETAG')
     if (new TextEncoder().encode(content).length > limit) throw new FileError('TOO_LARGE')
-    const url = address(path)
+    const url = address(baseRoot, path)
     if (etag === undefined) {
       const state = await probe(path)
       if (state === 'exists') throw new FileError('CONFLICT')
@@ -156,13 +176,13 @@ export function dav(user:string, password:string, send:typeof fetch = fetch) {
     return {saved:true,etag:savedEtag}
   }
   async function mkdir(path:string) {
-    const url = address(path,true)
-    if (url === root) throw new FileError('INVALID_PATH')
+    const url = address(baseRoot, path, true)
+    if (url === baseRoot) throw new FileError('INVALID_PATH')
     await request('MKCOL',url,{},[201],undefined,'mkdir')
     return {created:true}
   }
   async function move(path:string,to:string) {
-    const source = address(path), destination = address(to)
+    const source = address(baseRoot, path), destination = address(baseRoot, to)
     if (await probe(path) !== 'exists') throw new FileError('NOT_FOUND')
     // Nutstore merges a source folder into an existing destination folder on MOVE,
     // so reject any existing target (file or folder) before sending the request.

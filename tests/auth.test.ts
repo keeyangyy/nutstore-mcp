@@ -21,14 +21,14 @@ for (const uri of [
   'invalid'
 ]) test('reject redirect ' + uri, () => assert.ok(!permittedRedirect(uri)))
 
-test('consent identifies .agent access and validates registered callback', async () => {
+test('consent identifies configured root access and validates registered callback', async () => {
   const origin = 'https://worker.example'
   const uri = 'http://127.0.0.1:52831/oauth/callback'
   const params = new URLSearchParams({
     redirect_uri: uri, client_id: 'test', code_challenge: 'a'.repeat(43),
     code_challenge_method: 'S256', scope: 'files:manage'
   })
-  const env = { ORIGIN: origin, OAUTH_PROVIDER: {
+  const env = { ORIGIN: origin, NUTSTORE_ROOT: '/notes/', OAUTH_PROVIDER: {
     parseAuthRequest: async () => ({ scope: ['files:manage'], clientId: 'test' }),
     lookupClient: async () => ({ clientName: '<script>', redirectUris: [uri] })
   } } as any
@@ -38,7 +38,8 @@ test('consent identifies .agent access and validates registered callback', async
   const html = await response.text()
   assert.ok(html.includes(uri))
   assert.ok(html.includes('&lt;script&gt;'))
-  assert.ok(html.includes('.agent'))
+  assert.ok(html.includes('/notes/'))
+  assert.ok(!html.includes('.agent'))
 
   params.set('redirect_uri', 'https://different.example/cb')
   assert.equal((await run()).status, 403)

@@ -1,5 +1,6 @@
 import { OAuthProvider } from '@cloudflare/workers-oauth-provider'
 import { authorize, type Env } from './auth.ts'
+import { normalizeRoot } from './dav.ts'
 import { handler } from './server.ts'
 
 export default {
@@ -10,6 +11,8 @@ export default {
       !/^\d+$/.test(env.ALLOWED_GITHUB_USER_ID)) {
       return new Response('Not configured', { status: 503 })
     }
+    let root: string
+    try { root = normalizeRoot(env.NUTSTORE_ROOT) } catch { return new Response('Not configured', { status: 503 }) }
     const provider = new OAuthProvider<Env>({
       apiRoute: '/mcp',
       authorizeEndpoint: '/authorize',
@@ -30,7 +33,7 @@ export default {
             (context.props as { userId?: string } | undefined)?.userId !== bindings.ALLOWED_GITHUB_USER_ID) {
             return new Response('Forbidden', { status: 403 })
           }
-          return handler(bindings.NUTSTORE_USER, bindings.NUTSTORE_PASSWORD)(request, bindings, context)
+          return handler(bindings.NUTSTORE_USER, bindings.NUTSTORE_PASSWORD, root)(request, bindings, context)
         }
       }
     })

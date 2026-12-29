@@ -1,11 +1,12 @@
 import {Miniflare,convertV4MiniflareOptions} from 'miniflare'
 import assert from 'node:assert/strict'
 const ORIGIN='https://example.org'
+const NUTSTORE_ROOT='/notes/'
 const mf=new Miniflare(convertV4MiniflareOptions({
   modules:true, scriptPath:'dist/index.js',compatibilityDate:'2026-06-01',
   compatibilityFlags:['nodejs_compat','global_fetch_strictly_public'],
   kvNamespaces:['OAUTH_KV'],
-  bindings:{ORIGIN,ALLOWED_GITHUB_USER_ID:'1',GITHUB_CLIENT_ID:'test',
+  bindings:{ORIGIN,NUTSTORE_ROOT,ALLOWED_GITHUB_USER_ID:'1',GITHUB_CLIENT_ID:'test',
     GITHUB_CLIENT_SECRET:'test',NUTSTORE_USER:'test',NUTSTORE_PASSWORD:'test'},
   outboundService:()=>new Response(null,{status:500})
 }))
@@ -23,7 +24,7 @@ import {build} from 'esbuild'
 const bundle=await build({stdin:{resolveDir:process.cwd(),contents:`
 import {dav} from './src/dav.ts'
 export default {async fetch(){
- const f=dav('test','test')
+ const f=dav('test','test','/notes/')
  await f.list('/')
  await f.mkdir('folder')
  await f.write('folder/test','text')
@@ -38,13 +39,13 @@ const worker=new Miniflare(convertV4MiniflareOptions({
   outboundService:(()=>{
     let fileExists=false
     return async req=>{
-      assert.ok(req.url.startsWith('https://dav.jianguoyun.com/dav/.agent/'))
+      assert.ok(req.url.startsWith('https://dav.jianguoyun.com/dav/notes/'))
       methods.push(req.method)
       if(req.method==='PROPFIND'){
-        if(fileExists && req.url==='https://dav.jianguoyun.com/dav/.agent/folder/'){
-          return new Response('<multistatus><response><href>/dav/.agent/folder/</href></response><response><href>/dav/.agent/folder/test</href><propstat><prop><resourcetype/></prop><status>HTTP/1.1 200 OK</status></propstat></response></multistatus>',{status:207})
+        if(fileExists && req.url==='https://dav.jianguoyun.com/dav/notes/folder/'){
+          return new Response('<multistatus><response><href>/dav/notes/folder/</href></response><response><href>/dav/notes/folder/test</href><propstat><prop><resourcetype/></prop><status>HTTP/1.1 200 OK</status></propstat></response></multistatus>',{status:207})
         }
-        return new Response('<multistatus><response><href>/dav/.agent/</href></response></multistatus>',{status:207})
+        return new Response('<multistatus><response><href>/dav/notes/</href></response></multistatus>',{status:207})
       }
       if(req.method==='PUT')fileExists=true
       return new Response('ok',{status:req.method==='GET'?200:201})

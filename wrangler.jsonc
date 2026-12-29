@@ -6,6 +6,6 @@
   "workers_dev":true,
   "preview_urls":false,
   "observability":{"enabled":false},
-  "vars":{"ORIGIN":"","ALLOWED_GITHUB_USER_ID":"","GITHUB_CLIENT_ID":""},
+  "vars":{"NUTSTORE_ROOT":"","ORIGIN":"","ALLOWED_GITHUB_USER_ID":"","GITHUB_CLIENT_ID":""},
   "kv_namespaces":[{"binding":"OAUTH_KV","id":"REPLACE_BEFORE_DEPLOY"}]
 }

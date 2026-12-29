@@ -1,7 +1,9 @@
 import type { OAuthHelpers } from '@cloudflare/workers-oauth-provider'
+import { normalizeRoot } from './dav.ts'
 
 export interface Env {
   ORIGIN: string
+  NUTSTORE_ROOT: string
   GITHUB_CLIENT_ID: string
   GITHUB_CLIENT_SECRET: string
   ALLOWED_GITHUB_USER_ID: string
@@ -50,14 +52,16 @@ export async function authorize(req: Request, env: Env) {
     const client = await oauth.lookupClient(request.clientId)
     if (!client || !client.redirectUris.includes(redirect)) return denied()
     if (req.method === 'GET') {
-      return new Response(`<!doctype html><meta charset="utf-8"><title>Nutstore Agent Files</title>
-      <h1>授权访问 Agent 文件</h1>
+      let root: string
+      try { root = normalizeRoot(env.NUTSTORE_ROOT ?? '') } catch { return denied() }
+      return new Response(`<!doctype html><meta charset="utf-8"><title>Nutstore Files</title>
+      <h1>授权访问坚果云文件</h1>
       <p>请核对接收授权的地址。只批准你刚刚在可信软件中发起的请求。</p>
       <p>接收方：<strong><bdi>${escapeHtml(new URL(redirect).origin)}</bdi></strong></p>
       <p>客户端自报名称（未经验证）：<bdi>${escapeHtml(client.clientName || '未提供')}</bdi></p>
       <p>客户端 ID：${escapeHtml(u.searchParams.get('client_id') ?? '')}</p>
       <p>回调地址：<bdi>${escapeHtml(redirect)}</bdi></p>
-      <p>授权后可浏览、读写、移动坚果云 .agent 下的文件和目录，包括 rules、skills 和知识库内容。</p>
+      <p>授权后可浏览、读写、移动坚果云 ${escapeHtml(root)} 下的文件和目录。</p>
       <p>客户端可能保留访问权限，直至授权过期或撤销。</p>
       <form method="post"><button name="choice" value="yes">同意并用 GitHub 验证</button>
       <button name="choice" value="no">拒绝</button></form>`, { headers: {
@@ -101,7 +105,7 @@ export async function authorize(req: Request, env: Env) {
   if (!access_token) return denied()
   const user = await fetch('https://api.github.com/user', {
     redirect: 'manual', signal: AbortSignal.timeout(10000),
-    headers: { Authorization: 'Bearer ' + access_token, 'User-Agent': 'nutstore-agent-files' }
+    headers: { Authorization: 'Bearer ' + access_token, 'User-Agent': 'nutstore-mcp' }
   })
   if (!user.ok) return denied()
   const { id } = await user.json<{ id: number }>()
